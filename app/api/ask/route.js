@@ -6,6 +6,7 @@ import { checkAnswer } from '@/lib/guard.js';
 import { t } from '@/lib/i18n.js';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30; // seconds (Gemini may be called)
 
 // POST { text, lang } -> { answer, mode }. Answers a question about the ledger in the user's language.
 // Read-only: Gemini only ever sees a pre-computed snapshot, never the database, and writes nothing.

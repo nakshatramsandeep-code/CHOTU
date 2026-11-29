@@ -23,6 +23,7 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-flash-lite-latest}
       - APP_TZ=${APP_TZ:-Asia/Kolkata}
+      - APP_PASSWORD=${APP_PASSWORD:-}
     ports:
       - "3000:3000"
 

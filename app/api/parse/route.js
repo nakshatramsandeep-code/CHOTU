@@ -7,6 +7,7 @@ import { checkAnswer } from '@/lib/guard.js';
 import { t } from '@/lib/i18n.js';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30; // seconds (Gemini may be called)
 
 // Parses text into intents with read-back sentences. Writes nothing.
 export async function POST(request) {

@@ -3,6 +3,7 @@ import { APP_TZ } from '@/lib/stats.js';
 import { localizeRows } from '@/lib/names.js';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30; // seconds (Gemini may be called)
 
 // GET /api/transactions?before=<id>&limit=<n>
 // Every entry, newest first (reversal rows are hidden; undone entries carry reversed: true).

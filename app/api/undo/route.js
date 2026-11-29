@@ -3,6 +3,7 @@ import { computeBalance } from '@/lib/balance.js';
 import { localizeNames } from '@/lib/names.js';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30; // seconds (Gemini may be called)
 
 // Appends a reversing entry; ledger rows are never updated or deleted.
 // Body { id }: undo that specific entry. Without an id: the most recent entry not yet undone.

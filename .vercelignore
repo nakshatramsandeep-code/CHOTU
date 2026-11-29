@@ -1,0 +1,10 @@
+# Files that must never be uploaded to Vercel (the CLI would otherwise include .env, which holds local secrets).
+.env
+.env.*
+!.env.example
+backups
+.git
+.vercel
+node_modules
+.next
+npm-debug.log*

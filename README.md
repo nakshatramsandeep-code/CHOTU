@@ -62,6 +62,23 @@ The app needs **no `.env` file and no keys** to start. Everything below is optio
   REST API (temperature 0, JSON output). If the call fails or the response has the wrong shape, the rule-based parser is used
   and the UI shows a fallback message.
 
+## Deploy on Vercel
+
+The app runs on Vercel with any Postgres that is reachable from the internet (for example a free Neon project). Vercel can not reach the Docker database on your computer.
+
+1. Create the database and note its connection string (use the **pooled** one on Neon). The app creates its tables on first use.
+2. `vercel link`, then set the variables for Production (the value is read from your keyboard, nothing is stored in the repo):
+   `vercel env add DATABASE_URL production --sensitive`
+   Optional: `GEMINI_API_KEY`, `GEMINI_MODEL`, `APP_TZ`, and `APP_PASSWORD` (see below).
+3. `vercel deploy --prod`
+
+Notes:
+- `.vercelignore` keeps `.env` and `backups/` out of the upload. Without it the CLI would send a local `.env` (and its secrets) to Vercel.
+- `vercel.json` runs the functions in `sin1` (Singapore), next to a Neon database in `aws-ap-southeast-1`. Pick the same region as your database.
+- With no `GEMINI_API_KEY` the deployment uses the rule-based parser.
+- **The app has no user accounts.** On a public URL anyone can read and change the ledger and spend your Gemini quota. Set `APP_PASSWORD` to put the whole app behind a browser login box (any user name, that password), or `REQUIRE_PASSWORD=1` to keep it locked until a password is set. Redeploy after changing variables.
+- Existing data is not copied automatically: `pg_dump --data-only --column-inserts` from the old database and run the result with `psql` against the new one.
+
 ## Checking Gemini and speed
 
 - `GET /api/health?gemini=1` makes one tiny Gemini call and reports `geminiOk`, `geminiMs` and the model in use.

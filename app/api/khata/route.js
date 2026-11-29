@@ -4,6 +4,7 @@ import { APP_TZ, dayKey, periodTotals } from '@/lib/stats.js';
 import { localizeNames } from '@/lib/names.js';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30; // seconds (Gemini may be called)
 
 // Balance per customer (computed from the ledger; positive = customer owes), overall/month/today
 // totals. Entry lists live in /api/transactions and /api/history.

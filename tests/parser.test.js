@@ -9,6 +9,7 @@ import { yesNo, t, LANGS, STRINGS, undoMessage, ackLines } from '../lib/i18n.js'
 import { normalizeDigits } from '../lib/lexicon.js';
 import { splitWake, hasCommand } from '../lib/wake.js';
 import { rupees } from '../lib/format.js';
+import { accessDecision, passwordFromHeader } from '../lib/access.js';
 import { transcriptOf } from '../lib/speech.js';
 import { detectQuestion, ruleAnswer } from '../lib/questions.js';
 import { buildSnapshot } from '../lib/snapshot.js';
@@ -519,4 +520,33 @@ test('.env.example documents every variable the app reads, with placeholder valu
     assert.match(example, new RegExp(`^${name}=`, 'm'), `${name} missing from .env.example`);
   }
   assert.doesNotMatch(example, /AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z_-]{10,}/, 'real-looking key in .env.example');
+});
+
+// ---- optional password gate for internet deployments ----
+const basic = (user, pass) => 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64');
+
+test('no password configured: the app stays open (localhost default)', () => {
+  assert.equal(accessDecision({ password: undefined, requirePassword: false }, null), 'open');
+  assert.equal(accessDecision({ password: '  ', requirePassword: false }, null), 'open');
+});
+
+test('password configured: only the right password gets in, with any user name', () => {
+  const cfg = { password: 's3cret pass', requirePassword: false };
+  assert.equal(accessDecision(cfg, basic('anyone', 's3cret pass')), 'allowed');
+  assert.equal(accessDecision(cfg, basic('', 's3cret pass')), 'allowed');
+  assert.equal(accessDecision(cfg, basic('anyone', 'wrong')), 'denied');
+  assert.equal(accessDecision(cfg, basic('anyone', 's3cret pass ')), 'denied');
+  assert.equal(accessDecision(cfg, null), 'denied');
+  assert.equal(accessDecision(cfg, 'Bearer abc'), 'denied');
+  assert.equal(accessDecision(cfg, 'Basic !!!not-base64!!!'), 'denied');
+});
+
+test('passwords with colons and non-ASCII characters work', () => {
+  assert.equal(passwordFromHeader(basic('u', 'a:b:c')), 'a:b:c');
+  assert.equal(passwordFromHeader(basic('u', 'पासवर्ड🔑')), 'पासवर्ड🔑');
+});
+
+test('REQUIRE_PASSWORD without a password locks everything (fail closed)', () => {
+  assert.equal(accessDecision({ password: '', requirePassword: true }, null), 'locked');
+  assert.equal(accessDecision({ password: undefined, requirePassword: true }, basic('a', 'b')), 'locked');
 });

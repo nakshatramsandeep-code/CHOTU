@@ -3,6 +3,7 @@ import { APP_TZ, dayKey } from '@/lib/stats.js';
 import { localizeRows } from '@/lib/names.js';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30; // seconds (Gemini may be called)
 
 const COLUMNS = `l.id, l.customer_id AS "customerId", c.name, l.kind, l.amount,
   to_char(l.created_at AT TIME ZONE $1, 'YYYY-MM-DD') AS day,
