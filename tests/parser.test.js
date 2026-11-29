@@ -4,7 +4,7 @@ import { parseRules, buildReadBack, evalNumberRun, validateCommitIntent } from '
 import { computeBalance, balancesByCustomer } from '../lib/balance.js';
 import { nameKey, findByKey } from '../lib/customer-match.js';
 import { canonicalizeIntents } from '../lib/customers.js';
-import { validateGeminiPayload, validateNamesPayload } from '../lib/gemini.js';
+import { validateGeminiPayload, validateNamesPayload, geminiKeySet } from '../lib/gemini.js';
 import { yesNo, t, LANGS, STRINGS, undoMessage, ackLines } from '../lib/i18n.js';
 import { normalizeDigits } from '../lib/lexicon.js';
 import { splitWake, hasCommand } from '../lib/wake.js';
@@ -493,4 +493,30 @@ test('acknowledgement states the total once per customer, after the last entry',
   assert.ok(!lines[0].includes('550') && lines[0].includes('100')); // earlier entry: no total
   assert.ok(lines[1].includes('70')); // Verma's only entry carries his total
   assert.ok(lines[2].includes('500') && !lines.join(' ').includes('550')); // Sharma's final total only
+});
+
+// ---- environment: the app must work with no .env, an empty key, or the .env.example placeholder ----
+test('Gemini counts as "not set" for no key, an empty key and the .env.example placeholder', () => {
+  const saved = process.env.GEMINI_API_KEY;
+  try {
+    for (const value of [undefined, '', '   ', 'your-gemini-api-key-here', 'changeme']) {
+      if (value === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = value;
+      assert.equal(geminiKeySet(), false, String(value));
+    }
+    process.env.GEMINI_API_KEY = 'test-key-not-a-placeholder';
+    assert.equal(geminiKeySet(), true);
+  } finally {
+    if (saved === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = saved;
+  }
+});
+
+test('.env.example documents every variable the app reads, with placeholder values only', async () => {
+  const { readFileSync } = await import('node:fs');
+  const example = readFileSync(new URL('../.env.example', import.meta.url), 'utf8');
+  for (const name of ['GEMINI_API_KEY', 'GEMINI_MODEL', 'DATABASE_URL', 'APP_TZ']) {
+    assert.match(example, new RegExp(`^${name}=`, 'm'), `${name} missing from .env.example`);
+  }
+  assert.doesNotMatch(example, /AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z_-]{10,}/, 'real-looking key in .env.example');
 });

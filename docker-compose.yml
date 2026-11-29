@@ -22,6 +22,7 @@ services:
       - DATABASE_URL=postgres://chotu:chotu@db:5432/chotu
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-flash-lite-latest}
+      - APP_TZ=${APP_TZ:-Asia/Kolkata}
     ports:
       - "3000:3000"
 

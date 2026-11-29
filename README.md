@@ -23,6 +23,17 @@ npm run build
 (default `postgres://chotu:chotu@localhost:5432/chotu`). Inside compose it is `postgres://chotu:chotu@db:5432/chotu`.
 The app waits for the database healthcheck (`depends_on: service_healthy`). Tables are created on first use. There is no demo data: customers are created the first time they appear in a saved entry.
 
+## Configuration
+
+The app needs **no `.env` file and no keys** to start. Everything below is optional; copy `.env.example` to `.env` (git-ignored) to change a default. `docker compose` reads `.env` automatically.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GEMINI_API_KEY` | empty | Enables Gemini parsing and answers. Empty (or the `.env.example` placeholder) = built-in rule-based parser. |
+| `GEMINI_MODEL` | `gemini-flash-lite-latest` | Gemini model to use. |
+| `DATABASE_URL` | set by compose to `postgres://chotu:chotu@db:5432/chotu` | Postgres connection (only needed without Docker). |
+| `APP_TZ` | `Asia/Kolkata` | Time zone for "today" / "this month". |
+
 ## What works
 
 - **Fully voice-driven flow:** tap Bolo once. The app listens, answers or reads the entry back, asks "is that correct?", listens for a spoken yes/no, saves or cancels, then speaks a specific acknowledgement (customer, amount, new total due). Anything unclear is never saved (two tries, then cancelled). Buttons and the text box still work.
