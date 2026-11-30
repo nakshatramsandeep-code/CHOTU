@@ -3,7 +3,7 @@ import { titleCase, validateCommitIntent } from '@/lib/parser.js';
 import { computeBalance } from '@/lib/balance.js';
 import { localizeRows } from '@/lib/names.js';
 import { loadCustomerIndex } from '@/lib/customers.js';
-import { findByKey, nameKey } from '@/lib/customer-match.js';
+import { findByKeyOrStem as findByKey, nameKey } from '@/lib/customer-match.js';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // seconds (Gemini may be called)
