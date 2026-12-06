@@ -3,6 +3,7 @@ import { titleCase, validateCommitIntent } from '@/lib/parser.js';
 import { computeBalance } from '@/lib/balance.js';
 import { localizeRows } from '@/lib/names.js';
 import { loadCustomerIndex } from '@/lib/customers.js';
+import { requireUser } from '@/lib/auth.js';
 import { findByKeyOrStem as findByKey, nameKey } from '@/lib/customer-match.js';
 
 export const dynamic = 'force-dynamic';
@@ -12,6 +13,9 @@ export const maxDuration = 30; // seconds (Gemini may be called)
 // if any is invalid nothing is written. Returns per-entry results (with the customer's
 // new balance) so the UI can acknowledge exactly what was saved.
 export async function POST(request) {
+  const auth = await requireUser(request);
+  if (auth.response) return auth.response;
+  const userId = auth.user.id;
   let body;
   try {
     body = await request.json();
@@ -34,12 +38,12 @@ export async function POST(request) {
     const results = await withTransaction(async (client) => {
       const entries = [];
       // Same person = same customer, whatever the spelling, honorific or script (never a second line).
-      const index = await loadCustomerIndex((sql) => client.query(sql));
+      const index = await loadCustomerIndex(userId, (sql, params) => client.query(sql, params));
       for (const i of intents) {
         let match = index.find((c) => c.id === findByKey(index, i.customer));
         if (!match) {
           const name = titleCase(i.customer.normalize('NFC'));
-          const created = await client.query('INSERT INTO customers (name) VALUES ($1) RETURNING id, name', [name]);
+          const created = await client.query('INSERT INTO customers (user_id, name) VALUES ($1, $2) RETURNING id, name', [userId, name]);
           match = { id: created.rows[0].id, name: created.rows[0].name, keys: [nameKey(name)] };
           index.push(match);
         }

@@ -25,7 +25,7 @@ The app waits for the database healthcheck (`depends_on: service_healthy`). Tabl
 
 ## Configuration
 
-The app needs **no `.env` file and no keys** to start. Everything below is optional; copy `.env.example` to `.env` (git-ignored) to change a default. `docker compose` reads `.env` automatically.
+The app starts with **no keys**, but to sign in you need either `GOOGLE_CLIENT_ID` (real use) or `AUTH_DEV_LOGIN=1` (local testing only), see "Accounts" below. Everything else is optional; copy `.env.example` to `.env` (git-ignored) to change a default. `docker compose` reads `.env` automatically.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -33,6 +33,17 @@ The app needs **no `.env` file and no keys** to start. Everything below is optio
 | `GEMINI_MODEL` | `gemini-flash-lite-latest` | Gemini model to use. |
 | `DATABASE_URL` | set by compose to `postgres://chotu:chotu@db:5432/chotu` | Postgres connection (only needed without Docker). |
 | `APP_TZ` | `Asia/Kolkata` | Time zone for "today" / "this month". |
+| `GOOGLE_CLIENT_ID` | empty | Google OAuth **Web** client id; turns on "Sign in with Google". Required on any public deployment. |
+| `AUTH_DEV_LOGIN` | empty | `1` = show an email-only test login (no Google). **Local development and automated tests only; never on a public site.** |
+
+## Accounts, home page and installing the app
+
+- **Home page (`/`)** explains what Chotu is and how it works, with Sign in and Install buttons. The app itself lives at `/app`.
+- **Sign in with Google.** Every shopkeeper has their own private khata: customers, entries, balances, history, questions and undo are all scoped to the signed-in account (enforced in every query, tested in `tests/e2e/api.e2e.js`). After the first sign-in the app asks for the person's name and the shop's name (`/profile`, editable later); both show in the app header. Sessions are random tokens in an HttpOnly cookie (only their hash is stored) and last 30 days; Sign out ends the session.
+- **One-time Google setup:** Google Cloud Console > APIs & Services > Credentials > Create credentials > OAuth client ID > type *Web application*. Under *Authorized JavaScript origins* add your site (for example `https://chotu-teal.vercel.app`, and `http://localhost:3000` for local). No redirect URI and no client secret are needed. Put the client id in `GOOGLE_CLIENT_ID` (Vercel: Project > Settings > Environment Variables, then redeploy). The OAuth consent screen may need to be published (or your own address added as a test user) before other people can sign in.
+- **Local testing without Google:** run with `AUTH_DEV_LOGIN=1` and the login page shows an email-only form. Never set it on a public deployment: anyone could then sign in as anyone.
+- **Existing data from before accounts** stays in the database with no owner and is not shown to any account (a fresh start for everyone; nothing was deleted).
+- **Install on a phone (PWA):** the app ships a web app manifest, icons and a service worker, so it can be installed from Chrome (Android: menu > Install app) or Safari (iPhone: Share > Add to Home Screen). It then opens full screen from its own icon, with an offline screen when there is no connection. The service worker caches only static files, never API responses or pages. Installing needs HTTPS (Vercel provides it) or `localhost`. This is an installed web app, not a Play Store listing.
 
 ## What works
 
@@ -76,7 +87,7 @@ Notes:
 - `.vercelignore` keeps `.env` and `backups/` out of the upload. Without it the CLI would send a local `.env` (and its secrets) to Vercel.
 - `vercel.json` runs the functions in `sin1` (Singapore), next to a Neon database in `aws-ap-southeast-1`. Pick the same region as your database.
 - With no `GEMINI_API_KEY` the deployment uses the rule-based parser.
-- **The app has no user accounts.** On a public URL anyone can read and change the ledger and spend your Gemini quota. Set `APP_PASSWORD` to put the whole app behind a browser login box (any user name, that password), or `REQUIRE_PASSWORD=1` to keep it locked until a password is set. Redeploy after changing variables.
+- **Set `GOOGLE_CLIENT_ID`** (see "Accounts") or nobody can sign in. Signed-out visitors only see the home page and login. Anyone with a Google account can still sign up and use your Gemini quota, so keep an eye on usage; `APP_PASSWORD` (a shared browser password box in front of everything) is still available as an extra gate, and `REQUIRE_PASSWORD=1` keeps the app locked until a password is set. Redeploy after changing variables.
 - Existing data is not copied automatically: `pg_dump --data-only --column-inserts` from the old database and run the result with `psql` against the new one.
 
 ## Checking Gemini and speed
@@ -95,5 +106,5 @@ Notes:
 - Spoken replies need a text-to-speech voice for the language on the device; if missing, the app says so and shows text only. Odia and some others have few voices.
 - Speech recognition depends on the browser (Chrome/Edge/Safari); Firefox shows "Speech not supported here, type instead."
 - Customer names are matched case-insensitively by exact name; no fuzzy matching or duplicate-name handling.
-- No auth, no multi-shop support, no editing of individual entries, no pagination.
+- Sign-in is Google only (no mobile-number OTP: that needs a paid SMS provider). One account = one shop; no staff logins or sharing a khata between accounts. No editing of individual entries (undo and re-enter instead).
 - Gemini parsing was tested against the real API for Marathi and Telugu; spoken input and browser speech were not tested in a real browser.

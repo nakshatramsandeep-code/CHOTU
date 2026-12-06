@@ -4,6 +4,7 @@ import { answerWithGemini, geminiKeySet } from '@/lib/gemini.js';
 import { detectQuestion, mentionsLedger, ruleAnswer } from '@/lib/questions.js';
 import { checkAnswer } from '@/lib/guard.js';
 import { t } from '@/lib/i18n.js';
+import { requireUser } from '@/lib/auth.js';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // seconds (Gemini may be called)
@@ -11,6 +12,9 @@ export const maxDuration = 30; // seconds (Gemini may be called)
 // POST { text, lang } -> { answer, mode }. Answers a question about the ledger in the user's language.
 // Read-only: Gemini only ever sees a pre-computed snapshot, never the database, and writes nothing.
 export async function POST(request) {
+  const auth = await requireUser(request);
+  if (auth.response) return auth.response;
+  const userId = auth.user.id;
   let body;
   try {
     body = await request.json();
@@ -25,7 +29,7 @@ export async function POST(request) {
 
   let snapshot;
   try {
-    snapshot = (await loadLedger(lang)).snapshot;
+    snapshot = (await loadLedger(lang, userId)).snapshot;
   } catch {
     return Response.json({ answer: t(lang, 'dbDown'), mode: 'error' }, { status: 503 });
   }

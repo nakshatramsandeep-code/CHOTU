@@ -6,18 +6,31 @@ import assert from 'node:assert/strict';
 import { splitWake, hasCommand } from '../../lib/wake.js';
 
 const BASE = process.env.E2E_BASE || 'http://localhost:3100';
-const post = async (path, body, raw) => {
-  const res = await fetch(BASE + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: raw ?? JSON.stringify(body) });
+
+// Test sign-in (the server must run with AUTH_DEV_LOGIN=1). Every run uses brand-new accounts, so each run
+// starts with an empty khata and no database cleanup is needed.
+const RUN = Date.now();
+async function signIn(label) {
+  const res = await fetch(BASE + '/api/auth/dev', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: `e2e-${label}-${RUN}@example.com`, name: `Tester ${label}` }),
+  });
+  assert.equal(res.status, 200, 'dev login must be enabled on the test server (AUTH_DEV_LOGIN=1)');
+  return res.headers.get('set-cookie').split(';')[0];
+}
+const COOKIE = await signIn('a');
+
+const call = async (method, path, { body, raw, cookie = COOKIE } = {}) => {
+  const headers = {};
+  if (cookie) headers.cookie = cookie;
+  if (method !== 'GET') headers['content-type'] = 'application/json';
+  const res = await fetch(BASE + path, { method, headers, body: method === 'GET' ? undefined : raw ?? JSON.stringify(body), redirect: 'manual' });
   let data = null;
   try { data = await res.json(); } catch { /* not json */ }
-  return { status: res.status, data };
+  return { status: res.status, data, res };
 };
-const get = async (path) => {
-  const res = await fetch(BASE + path);
-  let data = null;
-  try { data = await res.json(); } catch { /* not json */ }
-  return { status: res.status, data };
-};
+const post = (path, body, raw, cookie) => call('POST', path, { body, raw, cookie });
+const get = (path, cookie) => call('GET', path, { cookie });
 const parse = async (text, lang = 'hi-IN') => (await post('/api/parse', { text, lang })).data;
 const commit = (intents, extra = {}) => post('/api/commit', { intents, ...extra });
 const khata = async () => (await get('/api/khata')).data;
@@ -315,20 +328,30 @@ test('wake word: spellings and the bare name', () => {
 test('robustness: oversized and malformed traffic does not break the app', async () => {
   const big = await post('/api/commit', { intents: Array.from({ length: 5000 }, () => ({ action: 'udhaar', customer: 'A', amount: 1 })) });
   assert.equal(big.status, 400);
-  const res = await fetch(`${BASE}/api/parse`, { method: 'GET' });
+  const res = await fetch(`${BASE}/api/parse`, { method: 'GET', headers: { cookie: COOKIE } });
   assert.ok([404, 405].includes(res.status));
-  const res2 = await fetch(`${BASE}/api/commit`, { method: 'DELETE' });
+  const res2 = await fetch(`${BASE}/api/commit`, { method: 'DELETE', headers: { cookie: COOKIE } });
   assert.ok([404, 405].includes(res2.status));
   assert.equal((await get('/api/health')).data.ok, true);
 });
 
-test('pages: home and transactions pages render', async () => {
-  for (const p of ['/', '/transactions']) {
+test('pages: public and signed-in pages render, protected ones redirect to login', async () => {
+  for (const p of ['/', '/login']) {
     const res = await fetch(BASE + p);
     assert.equal(res.status, 200, p);
     assert.match(res.headers.get('content-type'), /text\/html/);
   }
-  assert.equal((await fetch(BASE + '/no-such-page')).status, 404);
+  const home = await (await fetch(BASE + '/')).text();
+  assert.match(home, /Say it\. It is in your khata/);
+  assert.match(home, /Install the app/);
+  for (const p of ['/app', '/transactions', '/profile']) {
+    const anon = await fetch(BASE + p, { redirect: 'manual' });
+    assert.ok([302, 307, 308].includes(anon.status), `${p} should redirect when signed out, got ${anon.status}`);
+    assert.match(anon.headers.get('location'), /\/login$/);
+    const res = await fetch(BASE + p, { headers: { cookie: COOKIE } });
+    assert.equal(res.status, 200, p);
+  }
+  assert.equal((await fetch(BASE + '/no-such-page', { headers: { cookie: COOKIE } })).status, 404);
 });
 
 test('names: the same person in Devanagari and Latin is ONE customer (no Gemini needed)', async () => {
@@ -340,4 +363,151 @@ test('names: the same person in Devanagari and Latin is ONE customer (no Gemini 
   const lines = (await khata()).customers.filter((c) => /mohan|मोहन/i.test(c.canonical));
   assert.equal(lines.length, 1);
   assert.equal((await commit([{ action: 'payment', customer: 'mohan ji', amount: 200 }])).data.results[0].balance, 0);
+});
+
+// ---------------------------------------------------------------- accounts
+
+test('auth: every data endpoint refuses a visitor who is not signed in', async () => {
+  const calls = [['GET', '/api/khata'], ['GET', '/api/transactions'], ['GET', '/api/history'], ['GET', '/api/me'], ['POST', '/api/parse', { text: 'ram ke 100 udhaar' }],
+    ['POST', '/api/commit', { intents: [{ action: 'udhaar', customer: 'X', amount: 1 }] }], ['POST', '/api/undo', {}], ['POST', '/api/ask', { text: 'total udhaar' }]];
+  for (const [method, path, body] of calls) {
+    const r = await call(method, path, { body, cookie: '' });
+    assert.equal(r.status, 401, `${method} ${path}`);
+  }
+  // a made-up or malformed session is as good as none
+  for (const bad of ['chotu_session=nope', 'chotu_session=' + 'a'.repeat(64), 'other=1']) {
+    assert.equal((await get('/api/khata', bad)).status, 401, bad);
+  }
+  assert.equal((await get('/api/health', '')).status, 200, 'health stays public');
+  assert.equal((await get('/api/auth/config', '')).status, 200);
+});
+
+test('auth: google sign-in rejects bad tokens and the test login validates its input', async () => {
+  for (const credential of [undefined, '', 'short', 'x'.repeat(5000), 'not.a.jwt.at.all.but.long.enough']) {
+    const r = await post('/api/auth/google', { credential }, undefined, '');
+    assert.ok([401, 400].includes(r.status), `credential ${String(credential).slice(0, 10)} gave ${r.status}`);
+  }
+  assert.equal((await post('/api/auth/google', null, 'nope', '')).status, 400);
+  assert.equal((await post('/api/auth/dev', { email: 'not-an-email' }, undefined, '')).status, 400);
+});
+
+test('profile: name and shop name are saved, validated, and shown', async () => {
+  const me = (await get('/api/me')).data.user;
+  assert.equal(me.shopName, '', 'a new account has no shop yet');
+  assert.match(me.email, /^e2e-a-/);
+  const bad = [{}, { name: '' }, { shopName: '   ' }, { name: 'x'.repeat(61) }, { shopName: 'y'.repeat(81) }, { name: 5 }];
+  for (const body of bad) {
+    const r = await call('PATCH', '/api/me', { body });
+    assert.equal(r.status, 400, JSON.stringify(body).slice(0, 40));
+  }
+  const ok = await call('PATCH', '/api/me', { body: { name: '  Ramesh   Sharma ', shopName: 'Sharma General Store' } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.data.user.name, 'Ramesh Sharma');
+  assert.equal(ok.data.user.shopName, 'Sharma General Store');
+  const again = (await get('/api/me')).data.user;
+  assert.equal(again.shopName, 'Sharma General Store');
+  const partial = await call('PATCH', '/api/me', { body: { shopName: 'दुकान ⭐' } });
+  assert.equal(partial.data.user.name, 'Ramesh Sharma', 'an update of one field leaves the other alone');
+  assert.equal(partial.data.user.shopName, 'दुकान ⭐');
+  await call('PATCH', '/api/me', { body: { shopName: 'Sharma General Store' } });
+  assert.equal((await call('PATCH', '/api/me', { body: { name: 'x' }, cookie: '' })).status, 401);
+});
+
+test("accounts: two shopkeepers never see or touch each other's khata", async () => {
+  const B = await signIn('b');
+  // both have a customer with the SAME name and different balances
+  assert.equal((await commit([{ action: 'udhaar', customer: 'Twin', amount: 111 }])).status, 200);
+  const rb = await post('/api/commit', { intents: [{ action: 'udhaar', customer: 'Twin', amount: 999 }, { action: 'udhaar', customer: 'Solo', amount: 5 }] }, undefined, B);
+  assert.equal(rb.status, 200);
+  assert.equal(rb.data.results[0].balance, 999, "B starts from zero, not from A's 111");
+  assert.equal(await balanceOf('Twin'), 111);
+  const kb = (await get('/api/khata', B)).data;
+  assert.deepEqual(kb.customers.map((c) => c.canonical).sort(), ['Solo', 'Twin']);
+  assert.equal(kb.customers.find((c) => c.canonical === 'Twin').balance, 999);
+  assert.ok(!(await khata()).customers.some((c) => c.canonical === 'Solo'), "A cannot see B's customer");
+  assert.equal(kb.totals.outstanding, 1004);
+
+  // B cannot undo, list, or read history of A's entries by guessing ids
+  const aEntry = (await get('/api/transactions?limit=100')).data.entries.find((e) => e.name === 'Twin');
+  const bEntry = (await get('/api/transactions?limit=100', B)).data.entries.find((e) => e.name === 'Twin');
+  assert.notEqual(aEntry.id, bEntry.id);
+  assert.equal((await post('/api/undo', { id: aEntry.id }, undefined, B)).status, 404, "B cannot undo A's entry");
+  assert.equal(await balanceOf('Twin'), 111);
+  const aCustomer = (await khata()).customers.find((c) => c.canonical === 'Twin');
+  const month = (await khata()).today.slice(0, 7);
+  const peek = (await get(`/api/history?month=${month}&customer=${aCustomer.id}`, B)).data;
+  assert.deepEqual(peek.entries, []);
+  assert.deepEqual(peek.timeline, []);
+  const peekAll = (await get(`/api/history?month=${month}`, B)).data.entries;
+  assert.ok(peekAll.every((e) => e.customerId !== aCustomer.id));
+  assert.ok((await get('/api/transactions?limit=100', B)).data.entries.every((e) => e.id !== aEntry.id));
+
+  // "undo the latest" only ever touches the caller's own latest entry
+  const latestB = await post('/api/undo', {}, undefined, B);
+  assert.equal(latestB.status, 200);
+  assert.equal(latestB.data.undone.customer, 'Solo');
+  assert.equal(await balanceOf('Twin'), 111);
+
+  // questions are answered from the caller's numbers only
+  const askA = (await post('/api/ask', { text: 'total udhaar kitna hai', lang: 'en' })).data.answer;
+  const askB = (await post('/api/ask', { text: 'total udhaar kitna hai', lang: 'en' }, undefined, B)).data.answer;
+  assert.ok(!/999/.test(askA), askA);
+  assert.ok(!/111/.test(askB), askB);
+
+  // names are matched inside one account only: A's "Twin" is not B's "Twin"
+  const parsedB = (await post('/api/parse', { text: 'twin ke 10 udhaar', lang: 'en' }, undefined, B)).data.intents[0];
+  assert.match(parsedB.customer, /twin/i);
+  const pa = await post('/api/commit', { intents: [{ action: 'payment', customer: 'twin ji', amount: 11 }] });
+  assert.equal(pa.data.results[0].balance, 100);
+  assert.equal((await get('/api/khata', B)).data.customers.find((c) => c.canonical === 'Twin').balance, 999);
+});
+
+test('accounts: profiles are separate and sign-out ends the session', async () => {
+  const C = await signIn('c');
+  assert.equal((await call('PATCH', '/api/me', { body: { shopName: 'C Store' }, cookie: C })).status, 200);
+  assert.equal((await get('/api/me')).data.user.shopName, 'Sharma General Store', "A's profile is untouched");
+  const out = await call('POST', '/api/auth/logout', { body: {}, cookie: C });
+  assert.equal(out.status, 200);
+  assert.match(out.res.headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal((await get('/api/me', C)).status, 401, 'the old cookie no longer works');
+  assert.equal((await get('/api/me')).status, 200, 'other sessions are unaffected');
+});
+
+test('accounts: signing in again with the same account returns the same khata', async () => {
+  const again = await signIn('a');
+  assert.equal((await get('/api/me', again)).data.user.email, (await get('/api/me')).data.user.email);
+  assert.equal((await get('/api/khata', again)).data.customers.length, (await khata()).customers.length);
+});
+
+// ---------------------------------------------------------------- installable app
+
+test('install: manifest, service worker, offline page and icons are served', async () => {
+  const m = await fetch(BASE + '/manifest.webmanifest');
+  assert.equal(m.status, 200);
+  const manifest = await m.json();
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.start_url, '/app');
+  assert.ok(manifest.name && manifest.short_name);
+  const sizes = manifest.icons.map((i) => i.sizes);
+  assert.ok(sizes.includes('192x192') && sizes.includes('512x512'));
+  assert.ok(manifest.icons.some((i) => i.purpose === 'maskable'));
+  for (const icon of manifest.icons) {
+    const res = await fetch(BASE + icon.src);
+    assert.equal(res.status, 200, icon.src);
+    assert.match(res.headers.get('content-type'), /image\/png/);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    assert.equal(bytes.subarray(1, 4).toString(), 'PNG', icon.src);
+  }
+  const sw = await fetch(BASE + '/sw.js');
+  assert.equal(sw.status, 200);
+  assert.match(sw.headers.get('content-type'), /javascript/);
+  const code = await sw.text();
+  assert.match(code, /offline\.html/);
+  assert.match(code, /startsWith\('\/api\/'\)/, 'the worker must never cache API calls');
+  assert.equal((await fetch(BASE + '/offline.html')).status, 200);
+  assert.equal((await fetch(BASE + '/icons/apple-touch-icon.png')).status, 200);
+  const html = await (await fetch(BASE + '/')).text();
+  assert.match(html, /rel="manifest"/);
+  assert.match(html, /apple-mobile-web-app-capable|mobile-web-app-capable/);
+  assert.match(html, /name="theme-color"/);
 });

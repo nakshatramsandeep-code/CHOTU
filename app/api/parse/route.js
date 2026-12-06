@@ -5,12 +5,16 @@ import { canonicalizeIntents, loadCustomerIndex } from '@/lib/customers.js';
 import { geminiKeySet } from '@/lib/gemini.js';
 import { checkAnswer } from '@/lib/guard.js';
 import { t } from '@/lib/i18n.js';
+import { requireUser } from '@/lib/auth.js';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // seconds (Gemini may be called)
 
 // Parses text into intents with read-back sentences. Writes nothing.
 export async function POST(request) {
+  const auth = await requireUser(request);
+  if (auth.response) return auth.response;
+  const userId = auth.user.id;
   let body;
   try {
     body = await request.json();
@@ -27,7 +31,7 @@ export async function POST(request) {
   let snapshot = null;
   if (geminiKeySet()) {
     try {
-      const ledger = await loadLedger(lang);
+      const ledger = await loadLedger(lang, userId);
       known = ledger.customers;
       snapshot = ledger.snapshot;
     } catch {
@@ -38,7 +42,7 @@ export async function POST(request) {
   // Whoever is named is mapped to the EXISTING customer when it is the same person (spelling, honorific,
   // script), so a payment lowers that customer's balance instead of creating a second line.
   try {
-    const index = await loadCustomerIndex();
+    const index = await loadCustomerIndex(userId);
     result.intents = await canonicalizeIntents(result.intents, index, new Map(known.map((c) => [c.id, c.shown])));
   } catch {
     /* database down: names stay as spoken */

@@ -73,7 +73,7 @@ export default function Transactions() {
   return (
     <main className="app" dir={lang === 'ur' ? 'rtl' : 'ltr'}>
       <header className="hero slim">
-        <Link href="/" className="back">
+        <Link href="/app" className="back">
           ‹ {t(lang, 'back')}
         </Link>
         <h1>{t(lang, 'allTx')}</h1>

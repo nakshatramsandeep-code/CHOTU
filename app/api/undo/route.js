@@ -1,6 +1,7 @@
 import { withTransaction } from '@/lib/db.js';
 import { computeBalance } from '@/lib/balance.js';
 import { localizeNames } from '@/lib/names.js';
+import { requireUser } from '@/lib/auth.js';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // seconds (Gemini may be called)
@@ -9,6 +10,9 @@ export const maxDuration = 30; // seconds (Gemini may be called)
 // Body { id }: undo that specific entry. Without an id: the most recent entry not yet undone.
 // Reversal rows cannot be undone, and an entry can only be undone once.
 export async function POST(request) {
+  const auth = await requireUser(request);
+  if (auth.response) return auth.response;
+  const userId = auth.user.id;
   let id = null;
   let lang = '';
   try {
@@ -28,13 +32,14 @@ export async function POST(request) {
         `SELECT l.id, l.customer_id, l.kind, l.amount, c.name,
                 EXISTS (SELECT 1 FROM ledger r WHERE r.reverses_id = l.id) AS reversed
            FROM ledger l JOIN customers c ON c.id = l.customer_id
-          WHERE ($1::int IS NULL AND l.kind <> 'reversal'
-                 AND NOT EXISTS (SELECT 1 FROM ledger r WHERE r.reverses_id = l.id))
-             OR l.id = $1
+          WHERE c.user_id = $2
+            AND (($1::int IS NULL AND l.kind <> 'reversal'
+                  AND NOT EXISTS (SELECT 1 FROM ledger r WHERE r.reverses_id = l.id))
+                 OR l.id = $1)
           ORDER BY l.id DESC
           LIMIT 1
           FOR UPDATE OF l`,
-        [id]
+        [id, userId]
       );
       if (rows.length === 0) return { status: 404, error: id === null ? 'Nothing to undo' : 'Entry not found' };
       const target = rows[0];
